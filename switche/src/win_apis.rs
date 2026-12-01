@@ -2,7 +2,9 @@
 
 use std::ffi::{c_void, OsString};
 use std::mem::size_of;
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::prelude::OsStringExt;
+use std::path::Path;
 use std::sync::{LazyLock, Mutex, RwLock};
 use tracing::{error, info};
 
@@ -18,6 +20,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, 
 use windows::Win32::System::WindowsProgramming::GetUserNameW;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, VK_LBUTTON, VK_SHIFT};
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow, PROPERTYKEY};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -394,6 +397,21 @@ pub fn write_win_dbg_string (msg:&str) { unsafe {
     let msg_wide : Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
     OutputDebugStringW (PCWSTR(msg_wide.as_ptr()));
 } }
+
+/// Opens a file, folder or url with its default (shell-associated) application
+/// .. on failure, returns the shell-execute error code (which is always <= 32)
+pub fn shell_open_path (path:&Path) -> Result <(), i32> { unsafe {
+    let path_wide : Vec <u16> = path.as_os_str() .encode_wide() .chain (std::iter::once(0)) .collect();
+    let h_inst = ShellExecuteW (
+        None, PCWSTR::null(), PCWSTR(path_wide.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL
+    );
+    // note: shell-execute returns a value > 32 on success .. (values <= 32 are error codes)
+    match h_inst.0 as usize {
+        v if v > 32 => Ok (()),
+        v           => Err (v as i32),
+    }
+} }
+
 
 pub fn check_shift_active () -> bool { unsafe {
     GetKeyState (VK_SHIFT.0 as i32) & 0x80 != 0

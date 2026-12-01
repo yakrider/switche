@@ -15,6 +15,7 @@ use crate::switche::{SwitcheState, UiRequest};
 
 pub const MENU_AUTO_START       : &str = "auto_start";
 pub const MENU_AUTO_START_ADMIN : &str = "auto_start_admin";
+pub const MENU_OPEN_LOG         : &str = "open_log";
 pub const MENU_EDIT_CONF        : &str = "edit_conf";
 pub const MENU_RESET_CONF       : &str = "reset_conf";
 pub const MENU_RELOAD           : &str = "reload";
@@ -110,17 +111,18 @@ pub fn setup_tray (ss: &'static SwitcheState) -> Option<TrayState> {
     let auto_start       = CheckMenuItem::new ("Auto-Start on Login", true, false, None);
     let auto_start_admin = CheckMenuItem::new ("Auto-Start as Admin", true, false, None);
 
-    let sep_1  = PredefinedMenuItem::separator();
-    let sep_2  = PredefinedMenuItem::separator();
-    let edit   = MenuItem::with_id (MENU_EDIT_CONF , "Edit Config" , true, None);
-    let reset  = MenuItem::with_id (MENU_RESET_CONF, "Reset Config", true, None);
-    let reload = MenuItem::with_id (MENU_RELOAD    , "Reload"      , true, None);
-    let restart= MenuItem::with_id (MENU_RESTART   , "Restart"     , true, None);
-    let quit   = MenuItem::with_id (MENU_QUIT      , "Quit"        , true, None);
+    let sep_1    = PredefinedMenuItem::separator();
+    let sep_2    = PredefinedMenuItem::separator();
+    let open_log = MenuItem::with_id (MENU_OPEN_LOG  , "View Logs"   , true, None);
+    let edit     = MenuItem::with_id (MENU_EDIT_CONF , "Edit Config" , true, None);
+    let reset    = MenuItem::with_id (MENU_RESET_CONF, "Reset Config", true, None);
+    let reload   = MenuItem::with_id (MENU_RELOAD    , "Reload"      , true, None);
+    let restart  = MenuItem::with_id (MENU_RESTART   , "Restart"     , true, None);
+    let quit     = MenuItem::with_id (MENU_QUIT      , "Quit"        , true, None);
 
-    let items : [&dyn IsMenuItem; 9] = [
+    let items : [&dyn IsMenuItem; 10] = [
         &auto_start, &auto_start_admin, &sep_1,
-        &edit, &reset, &sep_2,
+        &open_log, &edit, &reset, &sep_2,
         &reload, &restart, &quit,
     ];
     if let Err (e) = menu.append_items (&items) {
@@ -176,6 +178,7 @@ fn dispatch_menu_action (id:&str, ss: &'static SwitcheState) {
         MENU_AUTO_START       => autostart::proc_req__toggle_switche_autostart (false),
         MENU_AUTO_START_ADMIN => autostart::proc_req__toggle_switche_autostart (true),
 
+        MENU_OPEN_LOG   => ss.conf.trigger_log_file_open(),
         MENU_EDIT_CONF  => ss.conf.trigger_config_file_edit(),
         MENU_RESET_CONF => {
             ss.conf.trigger_config_file_reset();
@@ -183,24 +186,11 @@ fn dispatch_menu_action (id:&str, ss: &'static SwitcheState) {
         }
 
         MENU_RELOAD   => ss.proc_menu_req__switche_reload(),
-        MENU_RESTART  => restart_app (ss),
+        MENU_RESTART  => crate::app_window::restart_app (ss),
         MENU_QUIT     => ss.handle_request (UiRequest::Quit),
 
         _ => { }
     }
-}
-
-
-
-fn restart_app (ss: &'static SwitcheState) {
-    crate::app_window::persist_self_window_dimensions_now (ss);
-    // release our single-instance mutex first, then start the new process directly
-    // .. (no shell involved, which also avoids the cmd/start quote-mangling)
-    crate::app_window::release_single_instance_mutex();
-    if let Ok (exe) = std::env::current_exe() {
-        let _ = std::process::Command::new (exe).spawn();
-    }
-    std::process::exit (0);
 }
 
 

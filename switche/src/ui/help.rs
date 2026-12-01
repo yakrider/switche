@@ -80,7 +80,7 @@ impl SwitcheApp {
 
         items.push ((HelpItemKind::Section, "General Hotkeys".into()));
         for s in [
-            "In the menu dropdown: Ctrl+R: Refresh, F5: Reload, Ctrl+G: Group Mode, Alt+F4: Quit",
+            "In the menu dropdown: Ctrl+R: Refresh, F5: Reload, Ctrl+G: Group Mode, Restart, Alt+F4: Quit",
             "Note that Refresh re-queries the windows list, and updates icons.",
             "Reload will additionally reload the UI, reset kbd/mouse hooks, and reload configs.",
             "Enter, Space, Mouse-Click : Activate the window currently selected in switche list",
@@ -100,6 +100,7 @@ impl SwitcheApp {
             "The ordering of the grouped section can be set to auto or specified in configs",
             "Auto-ordering is based on a running tally of the average z-index of each group",
             "Windows can be specified in configs by exe and/or title to be excluded from the lists.",
+            "App Icons can be overridden per exe/title in configs by custom alternatives in disk.",
         ] { items.push ((HelpItemKind::Bullet, s.to_string())) }
 
         items.push ((HelpItemKind::Section, "Special Considerations".into()));

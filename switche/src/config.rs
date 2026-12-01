@@ -56,6 +56,22 @@ fn is_writeable (path: &Path) -> bool {
     // note that ^^ this is similar to 'touch' and will create an empty file if it doesnt exist
 }
 
+/// Returns the newest dated log file in the given directory (ignoring the rolling appender's 'latest' symlink)
+fn get_newest_log_file (dir:&Path) -> Option <PathBuf> {
+    fs::read_dir (dir) .ok()?
+        .filter_map (|e| e.ok())
+        .filter (|e| {
+            let fname = e.file_name();
+            let fname = fname.to_string_lossy();
+            fname .starts_with (Config::LOG_FILE_NAME_PREFIX)
+                && fname .ends_with (".log")
+                && fname .as_ref() != Config::LATEST_LOG_FILE_NAME
+        })
+        .filter_map (|e| e.metadata() .ok() .filter (|m| m.is_file()) .and_then (|m| m.modified() .ok()) .map (|t| (t, e.path())) )
+        .max_by_key (|(t, _)| *t)
+        .map (|(_, p)| p)
+}
+
 
 
 
@@ -65,8 +81,8 @@ impl Config {
         static INSTANCE: OnceLock <Config> = OnceLock::new();
         INSTANCE .get_or_init ( || {
             let conf = Config {
-                toml    : RwLock::new (None),
-                default : DocumentMut::from_str (include_str!("../../switche.conf.toml")).unwrap(),
+                toml     : RwLock::new (None),
+                default  : DocumentMut::from_str (include_str!("../../switche.conf.toml")).unwrap(),
                 // ^^ our switche.conf.toml is at root of project, the include_str macro will load the contents at compile time
                 loglevel : RwLock::new (None),
             };
@@ -77,6 +93,9 @@ impl Config {
 
     pub const CONF_FILE_NAME  : &'static str = "switche.conf.toml";
     pub const UNKNOWN_EXE_STR : &'static str = "__unknown__";
+
+    pub const LOG_FILE_NAME_PREFIX : &'static str = "switche_log_";
+    pub const LATEST_LOG_FILE_NAME : &'static str = "switche_log_latest_.log";
 
     pub const SWITCHE_VERSION : &'static str = env!("CARGO_PKG_VERSION");
 
@@ -101,18 +120,47 @@ impl Config {
         }
         None
     }
-    pub fn get_log_loc (&self) -> Option<PathBuf> {
+    /// Returns the directory the active config file lives in .. (also where logs go, and what
+    /// .. relative paths in the configs are resolved against)
+    pub fn get_conf_dir (&self) -> Option <PathBuf> {
         if let Some(conf_path) = self.get_config_file() {
             if let Some(conf_loc) = conf_path.parent() {
                 return Some(conf_loc.to_path_buf())
         } }
         None
     }
+    pub fn get_log_loc (&self) -> Option <PathBuf> { self.get_conf_dir() }
 
 
     pub fn trigger_config_file_edit (&'static self) {
-        if let Some(conf_path) = self.get_config_file() {
-            let _ = std::process::Command::new("cmd").arg("/c").arg("start").arg(conf_path).spawn();
+        if let Some (conf_path) = self.get_config_file() {
+            if let Err (code) = win_apis::shell_open_path (&conf_path) {
+                warn! ("[edit-config] could not open {:?} (shell-execute code {})", conf_path, code);
+            }
+        }
+    }
+    /// Opens the latest log file (the rolling appender's 'latest' symlink) in its default application
+    pub fn trigger_log_file_open (&self) {
+        let Some (log_dir) = self.get_log_loc() else {
+            warn! ("[open-log] no usable log location");
+            return
+        };
+        let latest_log = log_dir .join (Self::LATEST_LOG_FILE_NAME);
+        // note: we open the symlink's target rather than the symlink itself .. shell-execute refuses
+        // .. symlink paths outright (SE_ERR_NOASSOC for the long, 8.3 short and '\\?\' forms alike),
+        // .. and the appender rotates the link anyway, so the dated log is what we want to show
+        let latest_target = fs::read_link (&latest_log) .ok()
+            .map (|t| if t.is_absolute() { t } else { log_dir .join (t) });
+        let Some (log_file) = latest_target .filter (|t| t.is_file()) .or_else (|| get_newest_log_file (&log_dir)) else {
+            warn! ("[open-log] no log files found in {:?} .. opening the folder instead", log_dir);
+            if let Err (code) = win_apis::shell_open_path (&log_dir) {
+                error! ("[open-log] could not open the log folder either (shell-execute code {})", code);
+            }
+            return
+        };
+        info! ("[open-log] opening {:?}", log_file);
+        if let Err (code) = win_apis::shell_open_path (&log_file) {
+            warn! ("[open-log] shell-open failed for {:?} (shell-execute code {})", log_file, code);
         }
     }
     pub fn trigger_config_file_reset (&self) {
@@ -132,6 +180,22 @@ impl Config {
         }   }   }  }
         // there's no writeable location, or the file was empty, or we failed to read or parse it .. load default and write back
         self.trigger_config_file_reset();
+    }
+
+    /// Raw entries from the [[icon_override]] tables, as (exe, title, path, allow_partial_match)
+    /// .. note that these are just the configured values .. their interpretation, validation and
+    /// .. matching is owned by the icons module
+    pub fn get_icon_override_entries (&self) -> Vec < (Option<String>, Option<String>, Option<String>, bool) > {
+        let toml_guard = self.toml.read().unwrap();
+        let Some (rules) = toml_guard.as_ref() .and_then (|t| t.get("icon_override")) .and_then (|t| t.as_array_of_tables()) else {
+            return Vec::new()
+        };
+        rules.iter() .map (|e| (
+            e.get("exe")   .and_then (|v| v.as_str()) .map (|v| v.to_string()),
+            e.get("title") .and_then (|v| v.as_str()) .map (|v| v.to_string()),
+            e.get("path")  .and_then (|v| v.as_str()) .map (|v| v.to_string()),
+            e.get("allow_partial_match") .and_then (|v| v.as_bool()) .unwrap_or(false),
+        ) ) .collect()
     }
 
     pub fn reload_log_level (&self) {
@@ -157,9 +221,9 @@ impl Config {
 
             let log_appender = RollingFileAppender::builder()
                 .rotation(Rotation::DAILY)
-                .filename_prefix("switche_log_")
+                .filename_prefix(Self::LOG_FILE_NAME_PREFIX)
                 .filename_suffix("log")
-                .latest_symlink ("switche_log_latest_.log")
+                .latest_symlink (Self::LATEST_LOG_FILE_NAME)
                 .max_log_files(7)
                 .build(log_loc)
                 .map_err (|_e| ())?;
@@ -306,6 +370,14 @@ impl Config {
     }
     pub fn get_n_grp_mode_last_recents (&'static self) -> u32 {
         self.get_number("number_of_last_recents_in_grouped_mode")
+    }
+
+
+    /// Width (in logical px) of the exe-name column in the windows list .. (the exe names are
+    /// .. right-aligned against the icon column, so a wider value pads them out on the left)
+    pub fn get_exe_column_width (&self) -> f32 {
+        // we clamp so that a typo'd value can neither squash the column to nothing nor swamp the window
+        (self.get_number ("exe_column_width") .clamp (50, 600)) as f32
     }
     pub fn deferred_update_conf__grp_mode (&'static self, enabled:bool) {
         if let Some(toml) = self.toml.write().unwrap().as_mut() {   // serves as re-entrancy guard too

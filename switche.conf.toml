@@ -50,6 +50,12 @@ window_dimensions.location = { x = 0, y = 0 }
 window_dimensions.size = { width = 0, height = 0 }
 
 
+# Width of the exe-name column in the windows list, in pixels .. default is 150, minimum is 50, maximum is 600
+# (the exe names are right-aligned against the app-icon column, so a wider value pads them out on their left)
+# Note: Updates to this config are picked up upon reloading or restarting the application
+exe_column_width = 130
+
+
 # Enable logging for debugging or reporting errors .. default is false
 # When enabled, the log files with names like "switche_log.<date>.log" will be generated in the same location as the active config file
 # Note: Enabling logging is ONLY picked up upon restarting (not just reloading) the application
@@ -143,6 +149,7 @@ third_last_window_direct_switch_hotkeys = ["Alt+Shift+F1"]
 # Each entry can be listed under [[flex_hotkey]] table heading, and must have a 'hotkey' specified
 # The optional 'exe' field is the executable name (without the path) of the app to switch to
 # The optional 'title' field is the window-title of the app to switch to (if present)
+# Both match case-insensitively
 # The optional 'allow_partial_match' is [true/false] on whether the match must be exact or can be partial (default is false)
 # The hotkey will toggle between the cur window and the first not-currently-top window matching the specs (if any)
 # Note: Updates to these configs are ONLY picked up upon restarting (not just reloading) the application
@@ -178,3 +185,31 @@ third_last_window_direct_switch_hotkeys = ["Alt+Shift+F1"]
 #hotkey = "Alt+Shift+F24"
 #exe = "chrome.exe"
 #title = "kbd: Keyboard Events Printer"
+
+
+
+# Configuration for optional icon overrides, for apps whose own icons are not well suited for the
+# dark theme (or are missing/placeholder icons etc)
+# Each entry can be listed under [[icon_override]] table heading, and must have both 'exe' and 'path'
+# The 'exe' field is the executable name (without the path) .. matching is case-insensitive
+# The optional 'title' field is the window-title (or part of it) that must also match
+# The optional 'allow_partial_match' is [true/false] on whether the title match must be exact or can be partial (default is false)
+# The 'path' field may be absolute, or relative to the directory holding this config file
+# A square image (png/ico/jpg etc) is expected .. larger images are downscaled to the system icon size
+# The first matching entry (in listed order) wins, and invalid entries are ignored (with a logged warning)
+# Note: Updates to these configs are picked up upon reloading (not just restarting) the application
+
+#[[icon_override]]
+#exe = "chrome.exe"
+#title = "Simplenote"
+#path = "D:\\icons\\simplenote.ico"
+
+#[[icon_override]]
+#exe = "chrome.exe"
+#title = "Deepseek Platform"
+#allow_partial_match = true
+#path = "icons/deepseek.png"
+
+#[[icon_override]]
+#exe = "SystemSettings.exe"
+#path = "D:\\icons\\settings-dark.png"

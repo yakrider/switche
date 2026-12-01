@@ -1,17 +1,22 @@
 
 
+// everything krusty-related .. inbound command pipe (krusty -> switche), and the sw startup event (switche -> krusty)
+
 use std::thread;
 use serde::{Deserialize};
 
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::{CloseHandle, BOOL, GetLastError, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
 use windows::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
 use windows::Win32::System::Pipes::{CreateNamedPipeW, ConnectNamedPipe, DisconnectNamedPipe, PIPE_TYPE_MESSAGE, PIPE_READMODE_MESSAGE, PIPE_WAIT, PIPE_REJECT_REMOTE_CLIENTS};
+use windows::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
 
 use crate::switche::SwitcheState;
 
 
-const PIPE_NAME: &str = r"\\.\pipe\switche_krusty_cmd_pipe";
+const CMD_PIPE : &str = r"\\.\pipe\switche_inbound_cmd_pipe";
+
+const SWITCHE_STARTUP_EVENT : &str = r"Local\switche_startup_notif_event";
 
 
 #[derive(Debug, Deserialize)]
@@ -71,7 +76,7 @@ pub fn start_pipe_processor() {
 
     thread::spawn (move || { unsafe {
 
-        let pipe_name_w : Vec<u16> = PIPE_NAME.encode_utf16() .chain (std::iter::once(0)) .collect();
+        let pipe_name_w : Vec<u16> = CMD_PIPE.encode_utf16() .chain (std::iter::once(0)) .collect();
         let pipe_name_w = PCWSTR (pipe_name_w.as_ptr());
 
         // first we create our instance of named pipe
@@ -110,3 +115,18 @@ pub fn start_pipe_processor() {
 
     } } );
 }
+
+
+
+/// Signals krusty (through a named auto-reset event that it owns) that our ll hooks were just (re)installed,
+/// .. so it can rehook and keep its own hooks ahead of ours. krusty being absent is entirely normal.
+pub fn notify_switche_startup () { unsafe {
+    thread::spawn ( || {
+        let event_name = HSTRING::from (SWITCHE_STARTUP_EVENT);
+        if let Ok (event) = OpenEventW (EVENT_MODIFY_STATE, BOOL(0), &event_name) {
+            let _ = SetEvent (event);
+            let _ = CloseHandle (event);
+        }
+        // ^^ if krusty isn't running (or hasn't created the event yet), there's nothing to do
+    } );
+} }

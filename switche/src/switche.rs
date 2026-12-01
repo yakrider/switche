@@ -10,7 +10,7 @@ use std::time::Duration;
 use gpui::RenderImage;
 use tracing::info;
 
-use crate::{win_apis, pipe_proc};
+use crate::{win_apis, krusty_proc};
 use crate::input_proc::InputProcessor;
 use crate::icons::IconsManager;
 use crate::config::Config;
@@ -126,6 +126,7 @@ pub enum UiRequest {
     SetGroupMode (bool),
     SetAutoHide (bool),
 
+    OpenLog,
     EditConfig,
     ResetConfig,
 }
@@ -215,9 +216,9 @@ impl SwitcheState {
         static INSTANCE: OnceLock <SwitcheState> = OnceLock::new();
         INSTANCE .get_or_init ( || {
             let ss = SwitcheState {
-                conf           : Config::instance(),
-                i_proc         : InputProcessor::instance(),
-                icons_m        : IconsManager::instance(),
+                conf     : Config::instance(),
+                i_proc   : InputProcessor::instance(),
+                icons_m  : IconsManager::instance(),
 
                 win_dats_m     : WinDatsManager::instance(),
                 render_lists_m : RenderReadyListsManager::default(),
@@ -232,10 +233,10 @@ impl SwitcheState {
                 is_mouse_right_down       : Flag::default(),
                 in_right_btn_scroll_state : Flag::default(),
 
-                self_hwnd      : AtomicIsize::default(),
+                self_hwnd  : AtomicIsize::default(),
             };
             // lets do some init for the new instance
-            pipe_proc::start_pipe_processor();
+            krusty_proc::start_pipe_processor();
             ss.win_dats_m.setup_win_event_hooks();
             //ss.i_proc.begin_input_processing(&ss);
             // ^^ instead, we do this everytime on reload (which the view requests on first load too)
@@ -301,17 +302,22 @@ impl SwitcheState {
 
         let hwnd_map = self.win_dats_m.hwnd_map.read().unwrap();
 
+        // matching is case-insensitive, as exe-names and window-titles are often cased unexpectedly
+        let title : Option<String> = title.map (str::to_lowercase);
+        let exes : Vec <String> = exes.iter() .map (|e| e.to_lowercase()) .collect();
         let match_fn = |base:&str, cand:&str| if !partial {base == cand} else {base.contains(cand)};
 
         let top2 : Vec<Hwnd> = self.render_lists_m.render_list.read().unwrap()
             .iter() .filter_map ( |rle| hwnd_map .get (&rle.hwnd))
             .filter ( |wde| {
                 let exe_pass = exes.is_empty() || exes .iter() .any ( |p|
-                    wde.exe_path_name.as_ref() .is_some_and (|_p| _p.name.as_ref() == p.as_str())
+                    wde.exe_path_name.as_ref() .is_some_and (|_p| _p.name.as_ref() .eq_ignore_ascii_case (p.as_str()))
                 );
-                let title_pass = title.is_none() || title .is_some_and ( |t|
-                    wde.win_text.as_ref() .is_some_and (|_t| match_fn(_t.as_ref(),t))
-                );
+                let title_pass = match (title.as_ref(), wde.win_text.as_ref()) {
+                    (None, _)            => true,
+                    (Some (_), None)     => false,
+                    (Some (t), Some (w)) => match_fn (&w.to_lowercase(), t.as_str()),
+                };
                 exe_pass && title_pass
             } ) .take(2) .map (|wde| wde.hwnd) .collect::<Vec<_>>();
 
@@ -464,13 +470,16 @@ impl SwitcheState {
         spawn ( move || crate::app_window::setup_self_window (self) );
         self.render_lists_m .reload_exes_excl_set (self.conf.get_exe_exclusions_list());
         self.render_lists_m .reload_ordering_ref_map (self.conf.get_exe_manual_ordering_seq());
+        self.icons_m .reload_icon_overrides();
         self.i_proc.re_set_hooks();
         // first we'll send what data we have
         self.emit_configs();
         self.emit_model_queued();
         // then we'll trigger a refresh too
         self.render_lists_m.clear_grouping();
-        self.icons_m.mark_all_cached_icon_mappings_stale();
+        // icon overrides may have changed, which changes the icon cache keys for affected windows
+        // .. so we drop the mappings entirely (the extracted pixel cache stays valid/usable)
+        self.icons_m.clear_all_icon_mappings();
         self .win_dats_m.trigger_enum_windows_query_pending (EnumWindowsReqType::Full);
         // ^^ this will also trigger a renderlist push once the call is done
     }
@@ -499,8 +508,10 @@ impl SwitcheState {
             UiRequest::SetGroupMode (enabled) => self.handle_req__update_group_mode (enabled),
             UiRequest::SetAutoHide  (enabled) => self.handle_req__update_auto_hide (enabled),
 
-            UiRequest::EditConfig      => self.conf.trigger_config_file_edit(),
-            UiRequest::ResetConfig     => { self.conf.trigger_config_file_reset(); self.handle_req__data_load() },
+            UiRequest::OpenLog      => { spawn ( move || self.conf.trigger_log_file_open() ); },
+            UiRequest::EditConfig   => { spawn ( move || self.conf.trigger_config_file_edit() ); },
+
+            UiRequest::ResetConfig  => { self.conf.trigger_config_file_reset(); self.handle_req__data_load() },
         }
     }
 

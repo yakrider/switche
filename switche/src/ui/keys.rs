@@ -32,6 +32,7 @@ impl SwitcheApp {
             "escape" => {
                 if self.menu_open {
                     self.menu_open = false;
+                    self.reset_armed = false;
                 } else if self.help_open || self.help_hover {
                     self.help_open = false;
                     self.help_hover = false;

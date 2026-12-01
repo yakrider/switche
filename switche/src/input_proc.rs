@@ -60,8 +60,8 @@ impl InputProcessor {
         } }
     }
 
-    fn set_kbd_hook   (&self)  { set_hook ( WH_KEYBOARD_LL,  &self.kbd_hook,   kbd_hook_cb   ) }
-    fn set_mouse_hook (&self)  { set_hook ( WH_MOUSE_LL,     &self.mouse_hook, mouse_hook_cb ) }
+    fn set_kbd_hook   (&self) -> bool { set_hook ( WH_KEYBOARD_LL,  &self.kbd_hook,   kbd_hook_cb   ) }
+    fn set_mouse_hook (&self) -> bool { set_hook ( WH_MOUSE_LL,     &self.mouse_hook, mouse_hook_cb ) }
 
     pub fn unset_kbd_hook   (&self) -> bool  { unset_hook (&self.kbd_hook  ) }
     pub fn unset_mouse_hook (&self) -> bool  { unset_hook (&self.mouse_hook) }
@@ -86,15 +86,18 @@ impl InputProcessor {
             let mut some_hook_set = false;
 
             if ss.conf.check_flag__alt_tab_enabled() {
-                ss.i_proc.set_kbd_hook(); some_hook_set = true;
+                some_hook_set |= ss.i_proc.set_kbd_hook();
             }
             if ss.conf.check_flag__rbtn_scroll_enabled() {
-                ss.i_proc.set_mouse_hook(); some_hook_set = true;
+                some_hook_set |= ss.i_proc.set_mouse_hook();
             }
             if !some_hook_set {
                 warn! ("WARNING: no hooks set .. no input-processing started !!");
                 return
             }
+
+            // let krusty know our hooks are (re)installed, so it can rehook and keep its hooks ahead of ours
+            krusty_proc::notify_switche_startup();
 
             // we'll store this thread's id in case we need to unhook the hooks later and want to terminate this thread
             ss.i_proc.store_iproc_thread();
@@ -127,10 +130,11 @@ fn set_hook (
     hook_id: WINDOWS_HOOK_ID,
     hhook: &AtomicIsize,
     hook_proc: unsafe extern "system" fn (c_int, WPARAM, LPARAM) -> LRESULT,
-) { unsafe {
-    SetWindowsHookExW (hook_id, Some(hook_proc), HINSTANCE::default(), 0) .iter() .for_each ( |hh|
-        hhook.store (hh.0 as isize, Ordering::SeqCst)
-    );
+) -> bool { unsafe {
+    match SetWindowsHookExW (hook_id, Some(hook_proc), HINSTANCE::default(), 0) {
+        Ok (hh) => { hhook.store (hh.0 as isize, Ordering::SeqCst); true }
+        Err (e)  => { warn! ("failed to set ll hook .. error : {:?}", e); false }
+    }
 } }
 
 

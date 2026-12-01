@@ -14,9 +14,9 @@ impl SwitcheApp {
     /// briefly flashes the release-armed indicator .. the old frontend did this for refreshes
     /// .. and menu actions, as lightweight feedback that the action was taken
     pub(super) fn blip_armed_indicator (&mut self, cx:&mut Context<Self>) {
-        self.armed_blip_gen = self.armed_blip_gen.wrapping_add (1);
-        let gen = self.armed_blip_gen;
-        self.armed_blip = true;
+        self.blip_arm_id = self.blip_arm_id.wrapping_add (1);
+        let gen = self.blip_arm_id;
+        self.blip_armed = true;
         cx.notify();
         let (tx, rx) = async_channel::bounded (1);
         std::thread::spawn ( move || {
@@ -26,8 +26,8 @@ impl SwitcheApp {
         cx.spawn (async move |this, cx| {
             let _ = rx.recv().await;
             let _ = this.update (cx, |this, cx| {
-                if this.armed_blip_gen == gen {
-                    this.armed_blip = false;
+                if this.blip_arm_id == gen {
+                    this.blip_armed = false;
                     cx.notify();
                 }
             });
@@ -42,6 +42,8 @@ impl SwitcheApp {
             .on_mouse_down (MouseButton::Left, cx.listener (|this, _ev:&MouseDownEvent, _window, cx| {
                 cx.stop_propagation();
                 this.menu_open = !this.menu_open;
+                // arming "reset config" never survives a closed/reopened menu
+                this.reset_armed = false;
                 if this.menu_open {
                     this.help_open = false;
                     this.help_hover = false;
@@ -229,6 +231,14 @@ impl SwitcheApp {
     }
 
     fn menu_item (&self, label:&str, hotkey:&str, action:MenuAction, cx:&mut Context<Self>) -> AnyElement {
+        // the "reset config" item shows its armed state .. caps + bright red .. until the
+        // .. second press (or the timeout) so a single click can never reset the config
+        let armed = matches! (action, MenuAction::ResetConfig) && self.reset_armed;
+        let (label, color, weight) = if armed {
+            ("RESET CONFIG ??", C_RESET_ARMED, FontWeight::BOLD)
+        } else {
+            (label, C_RIBBON, FontWeight::NORMAL)
+        };
         div()
             .flex().flex_row().items_center()
             .px(px(12.)).py(px(5.))
@@ -239,8 +249,15 @@ impl SwitcheApp {
                 cx.stop_propagation();
                 this.do_menu_action (action, cx);
             }))
-            .child (div().flex_1().child(label.to_string()))
+            .child (div().flex_1().text_color(rgb(color)).font_weight(weight).child(label.to_string()))
             .child (div().text_size(px(10.)).text_color(rgba(0xbd9d2ce0)).child(hotkey.to_string()))
+            .into_any_element()
+    }
+
+    fn menu_sep () -> AnyElement {
+        // thin, inset rule between groups of related menu items
+        div().w_full().px(px(12.)).py(px(4.))
+            .child (div().w_full().h(px(1.)).bg(rgba(C_MENU_SEP)))
             .into_any_element()
     }
 
@@ -254,13 +271,20 @@ impl SwitcheApp {
             .on_mouse_down (MouseButton::Left, cx.listener (|_this, _ev:&MouseDownEvent, _window, cx| {
                 cx.stop_propagation();
             }))
+            .child (Self::menu_sep())
             .child (self.menu_item ("Refresh"      , "Ctrl+R"    , MenuAction::Refresh,        cx))
             .child (self.menu_item ("Reload"       , "F5"        , MenuAction::Reload,         cx))
+            .child (Self::menu_sep())
             .child (self.menu_item ("Group Mode"   , "Ctrl+G"    , MenuAction::GroupToggle,    cx))
             .child (self.menu_item ("Auto Hide"    , "Ctrl+Alt+A", MenuAction::AutoHideToggle, cx))
+            .child (Self::menu_sep())
+            .child (self.menu_item ("View Logs"    , ""          , MenuAction::OpenLog,        cx))
             .child (self.menu_item ("Edit Config"  , ""          , MenuAction::EditConfig,     cx))
             .child (self.menu_item ("Reset Config" , ""          , MenuAction::ResetConfig,    cx))
+            .child (Self::menu_sep())
+            .child (self.menu_item ("Restart"      , ""          , MenuAction::Restart,        cx))
             .child (self.menu_item ("Quit"         , "Alt+F4"    , MenuAction::Quit,           cx))
+            .child (Self::menu_sep())
             .into_any_element()
     }
 
@@ -330,7 +354,7 @@ impl SwitcheApp {
             .child (self.indicator ("M", self.configs.rbtn_whl_enabled, C_RBTN_WHL, TooltipKind::RbtnWheel, cx))
             .child (self.indicator ("⇅", self.configs.grp_ordering_is_auto, C_RIBBON, TooltipKind::AutoOrder, cx))
             .child (self.indicator ("⚿", self.configs.is_elevated, C_ELEV, TooltipKind::Elev, cx))
-            .child (self.indicator ("R", self.scroll_armed || self.armed_blip, C_ARMED, TooltipKind::Armed, cx))
+            .child (self.indicator ("R", self.scroll_armed || self.blip_armed, C_ARMED, TooltipKind::Armed, cx))
             .child (self.render_drag_indicator (cx))
             .child (
                 div().w(px(40.)).flex_none().text_center().text_color(rgb(C_RIBBON))

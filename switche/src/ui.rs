@@ -41,6 +41,7 @@ const C_Y_CUR           : u32 = 0x92ca7b;
 const C_Y_ELEV          : u32 = 0xb9737b;
 const C_Y_CUR_ELEV      : u32 = 0xd9a4cd;
 const C_MENU_HOVER      : u32 = 0x404040;
+const C_MENU_SEP        : u32 = 0xbd9d2c40;
 const C_TOOLTIP         : u32 = 0xd0c0a0;
 const C_TOOLTIP_BG      : u32 = 0x404040;
 const C_ALT_TAB         : u32 = 0xbd9d2c;
@@ -52,6 +53,7 @@ const C_DIM             : u32 = 0x808080;
 const C_HELP            : u32 = 0x60d060;
 const C_SCROLLBAR_BG    : u32 = 0x554400;
 const C_SCROLL_THUMB    : u32 = 0x997700;
+const C_RESET_ARMED     : u32 = 0xff3030;
 
 // ---- layout ----
 const ROOT_PAD    : f32 = 4.0;
@@ -64,18 +66,21 @@ const GAP_H       : f32 = 4.0;
 const TEXT_SZ     : f32 = 13.0;
 const SMALL_SZ    : f32 = 11.0;
 const SEARCH_SZ   : f32 = 18.0;
-const EXE_W       : f32 = 120.0;
 const Y_W         : f32 = 14.0;
 const ICO_W       : f32 = 22.0;
+// note: the exe-column width is not a constant .. it comes from the configs (see Config::get_exe_column_width)
 
 #[derive (Clone, Copy, Debug)]
-enum MenuAction { Refresh, Reload, GroupToggle, AutoHideToggle, EditConfig, ResetConfig, Quit }
+enum MenuAction { Refresh, Reload, GroupToggle, AutoHideToggle, OpenLog, EditConfig, ResetConfig, Restart, Quit }
 
 #[derive (Clone, Copy, Debug, PartialEq, Eq)]
 enum TooltipKind { AltTab, RbtnWheel, AutoOrder, Elev, Armed, Drag, Counts, Warn, Help }
 
 
 const MIN_SCROLL_SPACING : Duration = Duration::from_millis (15);
+// how long the dropdown's "reset config" item stays armed after the first press
+// .. before it reverts to its normal label without doing anything
+const RESET_ARM_HOLD : Duration = Duration::from_millis (4000);
 // suppress hover-driven selection for a short while after invocations, keys, wheel and clicks
 // .. so the programmatically/keyboard-selected row isn't stolen by a stationary pointer
 const HOVER_LOCK : Duration = Duration::from_millis (200);
@@ -159,7 +164,7 @@ pub struct SwitcheApp {
     help_hover    : bool,
     help_open     : bool,
     help_hide_gen : u64,
-    help_hide_pending: bool,
+    help_hide_pending : bool,
     
     recents_map : HashMap <ElemId, OrderedElem>,
     grouped_map : HashMap <ElemId, OrderedElem>,
@@ -180,9 +185,16 @@ pub struct SwitcheApp {
     hover_anchor     : Option <ElemId>,
     hovered_row      : Option <ElemId>,
 
-    armed_blip     : bool,
-    armed_blip_gen : u64,
-    nav_repeat_ms  : u64,
+    nav_repeat_ms : u64,
+
+    blip_armed    : bool,
+    blip_arm_id   : u64,
+
+    // "reset config" is two-step: the first press only arms it (label turns into a red
+    // .. "RESET CONFIG??"), so a stray click can't wipe the config; a second press
+    // .. within RESET_ARM_HOLD actually resets, otherwise it reverts to normal
+    reset_armed  : bool,
+    reset_arm_id : u64,
 
     help_text_w : Option <f32>,
     help_scroll : ScrollHandle,
@@ -250,9 +262,13 @@ impl SwitcheApp {
             hover_anchor     : None,
             hovered_row      : None,
 
-            armed_blip     : false,
-            armed_blip_gen : 0,
             nav_repeat_ms,
+
+            blip_armed  : false,
+            blip_arm_id : 0,
+
+            reset_armed  : false,
+            reset_arm_id : 0,
 
             help_text_w : None,
             help_scroll : ScrollHandle::new(),
@@ -386,6 +402,7 @@ impl SwitcheApp {
             Escape => {
                 self.fresh_show = true;
                 self.scroll_armed = false; self.menu_open = false;
+                self.reset_armed = false;
                 self.hover_anchor = None;
                 self.hovered_row = None;
                 self.exit_search (false);
@@ -400,6 +417,7 @@ impl SwitcheApp {
             ForegroundLost => {
                 self.fresh_show = true;
                 self.scroll_armed = false;
+                self.reset_armed = false;
                 self.hover_anchor = None;
                 self.hovered_row = None;
                 self.exit_search (false);
@@ -631,10 +649,12 @@ impl Render for SwitcheApp {
         self.recompute_display_height();
 
         let mut items : Vec <AnyElement> = Vec::with_capacity (self.display.len());
+        // read once per frame (rather than per-row) .. the exe-column width comes from the configs
+        let exe_col_w = ss().conf.get_exe_column_width();
         for item in &self.display {
             match item {
                 DispItem::Header (t) => items.push (self.render_header (*t)),
-                DispItem::Row (r)    => items.push (self.render_row (r, &*window, cx)),
+                DispItem::Row (r)    => items.push (self.render_row (r, exe_col_w, &*window, cx)),
                 DispItem::Spacer     => items.push (div().h(px(SPACER_H)).into_any_element()),
                 DispItem::Gap        => items.push (div().h(px(GAP_H)).into_any_element()),
             }
@@ -697,6 +717,7 @@ impl Render for SwitcheApp {
                 this.scroll_armed = false;
                 if this.menu_open || this.help_open {
                     this.menu_open = false;
+                    this.reset_armed = false;
                     this.help_open = false;
                     this.help_hover = false;
                     this.help_hide_pending = false;

@@ -22,7 +22,7 @@ impl SwitcheApp {
             .into_any_element()
     }
 
-    pub(super) fn render_row (&self, row:&Row, window:&Window, cx:&mut Context<Self>) -> AnyElement {
+    pub(super) fn render_row (&self, row:&Row, exe_col_w:f32, window:&Window, cx:&mut Context<Self>) -> AnyElement {
         let view = &row.view;
 
         let id = row.id;
@@ -113,7 +113,7 @@ impl SwitcheApp {
                 this.hover_row_entered (id, cx);
             }))
             .child (
-                div().w(px(EXE_W)).flex_none().flex().flex_row().justify_end()
+                div().w(px(exe_col_w)).flex_none().flex().flex_row().justify_end()
                     .overflow_hidden().whitespace_nowrap()
                     .child(exe_el)
             )

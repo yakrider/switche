@@ -147,3 +147,17 @@ pub fn persist_self_window_dimensions_now (ss: &'static SwitcheState) {
         ss.conf.update_conf__switche_window_now (ss);
     }
 }
+
+
+/// relaunches switche: persists the window dimensions, releases our single-instance
+/// .. mutex (so the new instance doesn't see us as still running), starts the new
+/// .. process directly, then exits this one
+pub fn restart_app (ss: &'static SwitcheState) {
+    persist_self_window_dimensions_now (ss);
+    release_single_instance_mutex();
+    // start the new process directly (no shell involved, which also avoids the cmd/start quote-mangling)
+    if let Ok (exe) = std::env::current_exe() {
+        let _ = std::process::Command::new (exe).spawn();
+    }
+    std::process::exit (0);
+}
