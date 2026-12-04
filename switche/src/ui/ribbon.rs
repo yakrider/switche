@@ -307,35 +307,31 @@ impl SwitcheApp {
         }
     }
 
-    fn tooltip_left (&self, kind:TooltipKind) -> Option <f32> {
-        Some (match kind {
-            TooltipKind::AltTab    => 66.0,
-            TooltipKind::RbtnWheel => 98.0,
-            TooltipKind::AutoOrder => 130.0,
-            TooltipKind::Elev      => 162.0,
-            TooltipKind::Armed     => 194.0,
-            TooltipKind::Drag      => 226.0,
-            TooltipKind::Counts    => 258.0,
-            TooltipKind::Warn | TooltipKind::Help => return None,
-        })
-    }
-
-    pub(super) fn render_tooltip (&self) -> Option <AnyElement> {
+    pub(super) fn render_tooltip (&self, window:&Window) -> Option <AnyElement> {
         if self.menu_open { return None }
         let kind = self.tooltip?;
         if kind == TooltipKind::Help { return None }
-        let mut tip = div().absolute().top(px(ROOT_PAD + RIBBON_H));
-        match self.tooltip_left (kind) {
-            Some (x) => tip = tip.left(px(12. + x)),
-            None      => tip = tip.right(px(10.)),
-        }
-        let mut content = div()
-            .w(px(340.)).bg(rgb(C_TOOLTIP_BG)).shadow_lg()
-            .px(px(12.)).py(px(8.))
-            .text_size(px(12.)).text_color(rgb(C_TOOLTIP))
-            .flex().flex_col().gap(px(2.));
-        for line in self.tooltip_lines (kind) { content = content.child (line) }
-        Some (tip.child (content) .into_any_element())
+
+        // the box hugs its own text .. (a fixed 340px was wrong for nearly every tip: mostly empty
+        // .. for the short ones, and for the long ones it started at the icon and ran off to the right)
+        let lines = self.tooltip_lines (kind);
+        let text_w = lines.iter() .map (|l| shape_text_width (window, l, 12.0)) .fold (0.0f32, f32::max);
+        let tip_w = (text_w.ceil() + 16.0) .clamp (90.0, 460.0);
+
+        // absolute children are placed against the root's padding box .. so the usable span is the
+        // .. window minus its border, and 'left' is measured from that same origin
+        let box_w = (f32::from (window.bounds().size.width) - 2.0 * BORDER).max (1.0);
+        let left = match tooltip_centre (kind) {
+            // centred under the icon it belongs to, and kept inside the window
+            Some (centre) => (centre - tip_w / 2.0) .clamp (4.0, (box_w - tip_w - 4.0) .max (4.0)),
+            None => (box_w - tip_w - 4.0) .max (4.0),
+        };
+
+        Some (
+            div().absolute().top(px(ROOT_PAD + RIBBON_H)).left(px(left))
+                .child (tooltip_panel (tip_w, &lines))
+                .into_any_element()
+        )
     }
 
     pub(super) fn help_visible (&self) -> bool {
@@ -371,5 +367,48 @@ impl SwitcheApp {
             .child (self.indicator ("?", true, C_HELP, TooltipKind::Help, cx));
 
         ribbon.into_any_element()
+    }
+}
+
+
+/// the x-centre of the ribbon slot an indicator sits in, in root coordinates .. (the menu link
+/// .. and the indicator slots have fixed widths, so this follows the ribbon layout rather than
+/// .. being a per-kind table of magic numbers, which is how the last one drifted)
+fn tooltip_centre (kind:TooltipKind) -> Option <f32> {
+    const MENU_W : f32 = 36.0;
+    const SLOT   : f32 = 32.0;
+    const PAD_X  : f32 = 12.0;   // the root horizontal padding .. (absolute children are placed against it)
+    let slot = match kind {
+        TooltipKind::AltTab    => 0.0,
+        TooltipKind::RbtnWheel => 1.0,
+        TooltipKind::AutoOrder => 2.0,
+        TooltipKind::Elev      => 3.0,
+        TooltipKind::Armed     => 4.0,
+        TooltipKind::Drag      => 5.0,
+        // the counts slot is wider than an indicator (40 vs 32)
+        TooltipKind::Counts    => return Some (PAD_X + MENU_W + 6.0 * SLOT + 20.0),
+        // (the warning indicator is the right-most fixed slot .. its tip hangs off the right edge)
+        TooltipKind::Warn | TooltipKind::Help => return None,
+    };
+    Some (PAD_X + MENU_W + slot * SLOT + SLOT / 2.0)
+}
+
+
+#[cfg (test)]
+mod tests {
+
+    use super::*;
+
+    #[test]
+    fn icon_centres_follow_the_ribbon_layout () {
+        // root padding + menu link (36), then 32-wide slots, each tip centred on its icon
+        assert_eq! (tooltip_centre (TooltipKind::AltTab),    Some (64.0));
+        assert_eq! (tooltip_centre (TooltipKind::RbtnWheel), Some (96.0));
+        assert_eq! (tooltip_centre (TooltipKind::Armed),     Some (192.0));
+        // the counts slot is 40 wide, so its centre is not slot-aligned
+        assert_eq! (tooltip_centre (TooltipKind::Counts),    Some (260.0));
+        // the right-hand indicators are anchored to the window edge instead
+        assert_eq! (tooltip_centre (TooltipKind::Warn), None);
+        assert_eq! (tooltip_centre (TooltipKind::Help), None);
     }
 }

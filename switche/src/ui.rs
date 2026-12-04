@@ -7,6 +7,7 @@ mod list;
 mod nav;
 mod actions;
 mod search_edit;
+mod status_ui;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -15,7 +16,7 @@ use gpui::prelude::*;
 use gpui::{
     div, px, rgb, AnyElement, AsyncApp, Context,
     FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render,
-    ScrollDelta, ScrollHandle, ScrollWheelEvent, TextRun, Window,
+    ScrollDelta, ScrollHandle, ScrollWheelEvent, TextRun, TextAlign, Window,
 };
 
 
@@ -75,6 +76,34 @@ enum MenuAction { Refresh, Reload, GroupToggle, AutoHideToggle, OpenLog, EditCon
 
 #[derive (Clone, Copy, Debug, PartialEq, Eq)]
 enum TooltipKind { AltTab, RbtnWheel, AutoOrder, Elev, Armed, Drag, Counts, Warn, Help }
+
+
+/// shapes a single run of text to get its width .. (the same approach the search box and the
+/// .. status bar use .. tooltips use it so that a box can hug its own text instead of picking a
+/// .. fixed width that is wrong for most of them)
+fn shape_text_width (window:&Window, text:&str, font_sz:f32) -> f32 {
+    if text.is_empty() { return 0.0 }
+    let base = window.text_style();
+    let mut run = base.clone() .to_run (text.len());
+    run.font = gpui::font ("Segoe UI");
+    let shaped = window.text_system() .shape_line (text.to_string() .into(), px(font_sz), &[run], None);
+    f32::from (shaped.width)
+}
+
+
+/// the one tooltip look .. (the ribbon indicators and the status-bar cells both draw their tips
+/// .. through this, so the two cannot drift apart in padding, size or color .. the caller measures
+/// .. the width and wraps this in whatever absolute positioning it needs)
+fn tooltip_panel (width:f32, lines:&[String]) -> AnyElement {
+    let mut panel = div()
+        .w (px(width))
+        .bg (rgb(C_TOOLTIP_BG)) .shadow_lg()
+        .px (px(8.)) .py (px(4.))
+        .text_size (px(12.)) .text_color (rgb(C_TOOLTIP)) .text_align (TextAlign::Center)
+        .flex() .flex_col();
+    for line in lines { panel = panel.child (line.clone()) }
+    panel.into_any_element()
+}
 
 
 const MIN_SCROLL_SPACING : Duration = Duration::from_millis (15);
@@ -142,6 +171,11 @@ pub struct SwitcheApp {
     recents : Vec <RowView>,
     grouped : Vec <Vec <RowView>>,
     configs : ConfigsView,
+
+    status_bar   : crate::status_bar::StatusBarSpec,
+    status_cells : Vec <crate::status_bar::CellView>,
+    status_tip   : Option <usize>,
+    // ^^ index of the hovered status-bar cell whose tooltip is showing
 
     // armed whenever the window goes away; the next invocation consumes it and starts
     // .. with a fresh selection instead of advancing (pure view state)
@@ -222,6 +256,10 @@ impl SwitcheApp {
             grouped : Vec::new(),
             configs : ConfigsView::default(),
 
+            status_bar   : ss().conf.get_status_bar_spec(),
+            status_cells : Vec::new(),
+            status_tip   : None,
+
             fresh_show   : true,
             scroll_armed : false,
             menu_open    : false,
@@ -278,6 +316,7 @@ impl SwitcheApp {
         };
 
         app.rebuild_render_state();
+        app.refresh_status (cx);
         app
     }
 
@@ -325,6 +364,7 @@ impl SwitcheApp {
                 if this.update (cx, |this, cx| this.handle_event (ev, cx)) .is_err() { break }
             }
         }) .detach();
+        self.start_status_ticker (cx);
     }
 
 
@@ -335,6 +375,11 @@ impl SwitcheApp {
         match ev {
             UiEvent::RefreshAutostartFlags => {
                 self.refresh_autostart_flags (cx);
+            }
+            UiEvent::Status => {
+                // a pusher updated one or more pipe values .. while hidden, the gain-refresh
+                // .. picks them up, so there's no point repainting a hidden window
+                if ss().is_fgnd.is_set() { self.refresh_status (cx) }
             }
             UiEvent::Redraw => {
                 cx.notify();
@@ -355,6 +400,7 @@ impl SwitcheApp {
             }
             UiEvent::Configs (conf) => {
                 self.configs = conf;
+                self.reload_status (cx);
                 self.layout_dirty = true;
                 cx.notify();
             }
@@ -377,6 +423,8 @@ impl SwitcheApp {
         use EngineNotice::*;
         self.flush_layout();
         self.lock_hover();
+        self.status_tip = None;
+        // ^^ a stale tooltip index shouldn't survive an invocation/scroll
         match n {
             Invoke => {
                 self.handle_invoke();
@@ -413,6 +461,8 @@ impl SwitcheApp {
             ForegroundGained => {
                 // engine owns is_fgnd/is_dismissed; the notice prelude re-syncs layout
                 // .. and holds off hover-driven selection while the window settles
+                self.refresh_status (cx);
+                // ^^ the bar was idle while we were hidden, so re-resolve it before showing
             }
             ForegroundLost => {
                 self.fresh_show = true;
@@ -642,7 +692,7 @@ impl Render for SwitcheApp {
         self.update_search_scroll (window);
 
         let win_h = f32::from(window.bounds().size.height);
-        self.last_viewport_h = (win_h - 2.0 * (ROOT_PAD + BORDER) - RIBBON_H).max (0.0);
+        self.last_viewport_h = (win_h - 2.0 * (ROOT_PAD + BORDER) - RIBBON_H - self.status_height()) .max (0.0);
 
         // any events since the last frame collapse into a single rebuild here
         self.flush_layout();
@@ -731,7 +781,13 @@ impl Render for SwitcheApp {
             .child (self.render_ribbon (cx, &*window))
             .child (list_area);
 
-        if let Some (tip) = self.render_tooltip() {
+        if self.status_bar.enabled {
+            // the separating rule is only wanted while the list is actually scrollable
+            let rule = self.display_height > self.last_viewport_h + 0.5;
+            root = root.child (self.render_status_bar (rule, &*window, cx));
+        }
+
+        if let Some (tip) = self.render_tooltip (&*window) {
             root = root.child (tip);
         }
         if self.help_visible() {

@@ -17,14 +17,17 @@ impl SwitcheApp {
         if matches! (key, "shift" | "control" | "alt" | "platform" | "function" | "capslock" | "numlock") { return }
 
         let left_right_is_nav = (key == "left" || key == "right") && (!self.in_search || self.scroll_armed || alt);
-        // pageup/pagedown are discrete block jumps, so they're exempt from the repeat throttle
+
         let is_nav_key = matches!(key, "up" | "down" | "tab" | "f1" | "f2" | "f15" | "f16" | "f17")
             || left_right_is_nav
             || ((alt || self.scroll_armed) && matches!(key, "i" | "j" | "k" | "m" | "u" | ","));
-        let nav_allowed = !is_nav_key || self.allow_nav_action();
-        if !nav_allowed { return }
 
-        let mut handled = true;
+        // ^^ note that page-up/dn are explicitly NOT rate limited to support special krusty ergonomics
+        // (basically double-taps on U/M send the first page-up/dn w/o shift, then the next w shift to skip across block)
+
+        if is_nav_key && !self.allow_nav_action() { return }
+
+        let mut should_repaint = true;
 
         match key {
             "enter" => self.activate_cur(),
@@ -101,34 +104,37 @@ impl SwitcheApp {
                     _ => unreachable!(),
                 }
             }
-            _ if alt || self.scroll_armed => handled = false,
+            _ if alt || self.scroll_armed => should_repaint = false,
 
             "r" | "f" if ctrl => self.handle_refresh (cx),
             "g" if ctrl => self.toggle_group_mode(),
-            "w" if ctrl => self.close_cur(),
             "p" if ctrl => self.peek_cur(),
             "a" if ctrl => self.select_all_search(),
             "c" if ctrl => self.copy_search_selection (cx),
-            "x" if ctrl => self.cut_search_selection (cx),
+            "x" if ctrl => self.cut_search_selection (cx),            
+            "w" if ctrl => { 
+                self.close_cur(); should_repaint = false;
+                // ^^ it'll repaint when the actual hwnd-closed report bubbles up (avoids visual jitter)
+            },
             "v" if ctrl => {
                 if let Some (text) = cx.read_from_clipboard().and_then (|c| c.text()) {
                     self.insert_search_text (&text);
                 }
             }
 
-            "backspace" => if self.in_search { self.backspace_search() } else { handled = false },
+            "backspace" => if self.in_search { self.backspace_search() } else { should_repaint = false },
 
             _ if !alt && !ctrl && !self.scroll_armed => {
                 if let Some (ch) = ks.key_char.as_ref().filter (|c| !c.is_empty()) {
                     self.insert_search_text (ch);
                 } else {
-                    handled = false;
+                    should_repaint = false;
                 }
             }
-            _ => handled = false,
+            _ => should_repaint = false,
         }
 
-        if handled { cx.notify() }
+        if should_repaint { cx.notify() }
     }
 
 }

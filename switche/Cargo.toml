@@ -42,6 +42,9 @@ mslnk = "0.1"
 
 #planif = "1.0.0"
 planif = { git = "https://github.com/yakrider/planif.git", branch = "yakrider" }
+# embedded iana tz database, for the world clocks in the status bar .. we only need the tz data
+# .. itself, so the 'local'/'now' features (and their extra deps) are turned off
+tzdb = { version = "0.7.3", default-features = false }
 
 
 
@@ -65,6 +68,7 @@ features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_System_SystemServices",
+    "Win32_System_SystemInformation",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
     "Win32_System_WindowsProgramming",

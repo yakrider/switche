@@ -16,7 +16,11 @@ use windows::Win32::Storage::Packaging::Appx::{
     GetApplicationUserModelId, GetPackagePathByFullName, GetPackagesByPackageFamily, ParseApplicationUserModelId
 };
 use windows::Win32::System::Diagnostics::Debug::OutputDebugStringW;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, SetPriorityClass, HIGH_PRIORITY_CLASS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, SetPriorityClass,
+    HIGH_PRIORITY_CLASS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION
+};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::WindowsProgramming::GetUserNameW;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_SYSTEM_AWARE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, VK_LBUTTON, VK_SHIFT};
@@ -168,14 +172,18 @@ pub fn get_window_text (hwnd:Hwnd) -> String { unsafe {
 
 pub fn win_get_work_area () -> RECT { unsafe {
     let mut rect = RECT::default();
-    let _ = SystemParametersInfoW (SPI_GETWORKAREA, 0, Some (&mut rect as *mut RECT as *mut c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default());
+    let _ = SystemParametersInfoW (
+        SPI_GETWORKAREA, 0, Some (&mut rect as *mut RECT as *mut c_void), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS::default()
+    );
     rect
 } }
 
 pub fn win_get_window_frame (hwnd:Hwnd) -> RECT { unsafe {
     // note that rect includes padding of the 'drop shadow' around the frame
     let mut rect = RECT::default();
-    let _ = DwmGetWindowAttribute (hwnd.HWND(), DWMWA_EXTENDED_FRAME_BOUNDS, &mut rect as *mut RECT as *mut c_void, size_of::<RECT>() as u32);
+    let _ = DwmGetWindowAttribute (
+        hwnd.HWND(), DWMWA_EXTENDED_FRAME_BOUNDS, &mut rect as *mut RECT as *mut c_void, size_of::<RECT>() as u32
+    );
     rect
 } }
 
@@ -267,9 +275,9 @@ pub fn _get_aumid_from_hwnd (hwnd:Hwnd) -> Option<String> { unsafe {
     const AUMID_MAX_LEN : usize = 1024;
     let mut aum_id_buf = [0u16; AUMID_MAX_LEN];
     let mut aum_id_buf_len = AUMID_MAX_LEN as u32;
-    let aum_id_res = GetApplicationUserModelId ( handle.to_owned().unwrap(), &mut aum_id_buf_len, PWSTR::from_raw(aum_id_buf.as_mut_ptr())); dbg!(&aum_id_res);
+    let aum_id_res = GetApplicationUserModelId (handle.to_owned().unwrap(), &mut aum_id_buf_len, PWSTR::from_raw(aum_id_buf.as_mut_ptr()));
     if aum_id_res.is_err() { return None }
-    let _ = dbg!(PWSTR::from_raw(aum_id_buf.as_mut_ptr()).to_string());
+    let _ = PWSTR::from_raw(aum_id_buf.as_mut_ptr()).to_string();
     None
 } }
 
@@ -289,15 +297,18 @@ pub fn get_package_path_from_hwnd (hwnd:Hwnd) -> Option<String> { unsafe {
 
     let mut pkg_fam_name_len = 0u32;
     let mut pkg_rel_app_name_len = 0u32;
-    let _res = ParseApplicationUserModelId (PCWSTR(aumid.cast_const()), &mut pkg_fam_name_len, PWSTR::null(), &mut pkg_rel_app_name_len, PWSTR::null());
+    let _res = ParseApplicationUserModelId (
+        PCWSTR(aumid.cast_const()), &mut pkg_fam_name_len, PWSTR::null(), &mut pkg_rel_app_name_len, PWSTR::null()
+    );
     //dbg! ((res, pkg_fam_name_len, pkg_rel_app_name_len));
 
     let mut pkg_fam_name     : Vec<u16> = Vec::with_capacity (pkg_fam_name_len as _);
     let mut pkg_rel_app_name : Vec<u16> = Vec::with_capacity (pkg_rel_app_name_len as _);
-    let _res = ParseApplicationUserModelId ( PCWSTR(aumid.cast_const()),
-                                            &mut pkg_fam_name_len,     PWSTR::from_raw (pkg_fam_name.as_mut_ptr()),
-                                            &mut pkg_rel_app_name_len, PWSTR::from_raw (pkg_rel_app_name.as_mut_ptr() ),
-    );
+    let _res = ParseApplicationUserModelId (
+        PCWSTR (aumid.cast_const()),
+        &mut pkg_fam_name_len,     PWSTR::from_raw (pkg_fam_name.as_mut_ptr()),
+        &mut pkg_rel_app_name_len, PWSTR::from_raw (pkg_rel_app_name.as_mut_ptr()
+    ) );
     //dbg! ((&res, PWSTR::from_raw (pkg_fam_name.as_mut_ptr()).to_string(), PWSTR::from_raw (pkg_rel_app_name.as_mut_ptr()).to_string()));
 
     let mut num_pkg_full_names = 0u32;
@@ -307,9 +318,11 @@ pub fn get_package_path_from_hwnd (hwnd:Hwnd) -> Option<String> { unsafe {
 
     let mut pkg_full_names : Vec<*const PWSTR> = Vec::with_capacity (num_pkg_full_names as _);
     let mut buf : Vec<u16> = Vec::with_capacity (buf_len as _);
-    let _res = GetPackagesByPackageFamily ( PCWSTR(pkg_fam_name.as_ptr()),
-                                           &mut num_pkg_full_names,  Some(&mut PWSTR::from_raw(&mut pkg_full_names as *mut _ as _)),
-                                           &mut buf_len,  PWSTR::from_raw(buf.as_mut_ptr()) );
+    let _res = GetPackagesByPackageFamily (
+        PCWSTR(pkg_fam_name.as_ptr()),
+        &mut num_pkg_full_names,  Some(&mut PWSTR::from_raw(&mut pkg_full_names as *mut _ as _)),
+        &mut buf_len,  PWSTR::from_raw(buf.as_mut_ptr())
+    );
 
     let package = PWSTR::from_raw (buf.as_mut_ptr());
     // todo ^^ note that we'll pick up the first of possibly multiple packages in this family
@@ -415,6 +428,26 @@ pub fn shell_open_path (path:&Path) -> Result <(), i32> { unsafe {
 
 pub fn check_shift_active () -> bool { unsafe {
     GetKeyState (VK_SHIFT.0 as i32) & 0x80 != 0
+} }
+
+
+/// the current local time/wall-clock, as the status-bar module consumes it .. (the utc timestamp
+/// .. alongside it is what the world clocks convert through their own zones)
+pub fn get_local_time () -> crate::status_bar::Now { unsafe {
+    let st = GetLocalTime();
+    let local = crate::status_bar::Civil {
+        year   : st.wYear   as i32,
+        month  : st.wMonth  as u32,
+        day    : st.wDay    as u32,
+        hour   : st.wHour   as u32,
+        minute : st.wMinute as u32,
+        wday   : st.wDayOfWeek as u32,
+    };
+    let utc_secs = std::time::SystemTime::now()
+        .duration_since (std::time::UNIX_EPOCH)
+        .map (|d| d.as_secs() as i64)
+        .unwrap_or (0);
+    crate::status_bar::Now::new (local, utc_secs)
 } }
 
 

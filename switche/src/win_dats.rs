@@ -56,6 +56,20 @@ pub struct ExePathName {
     pub name      : Arc <str>
 }
 
+
+/// the exe name as the list shows it .. (every one of them ends in ".exe", which is pure noise in
+/// .. a column that is already tight .. note that this is DISPLAY ONLY: grouping, exclusions, icon
+/// .. rules and hotkey matching all keep using the real file name)
+pub fn display_exe_name (name:&str) -> &str {
+    // (the bounds-checked get also keeps a multi-byte tail from splitting a char)
+    let cut = name.len() .checked_sub (4)
+        .filter (|cut| name.get (*cut..) .is_some_and (|tail| tail.eq_ignore_ascii_case (".exe")));
+    match cut {
+        Some (cut) if cut > 0 => &name[..cut],
+        _ => name,
+    }
+}
+
 #[derive (Debug, Default, Clone)]
 pub struct WinDatEntry {
     pub hwnd              : Hwnd,
@@ -601,3 +615,27 @@ impl WinDatsManager {
 
 
 
+
+
+#[cfg (test)]
+mod tests {
+
+    use super::*;
+
+    #[test]
+    fn the_exe_extension_is_stripped_for_display () {
+        assert_eq! (display_exe_name ("chrome.exe"), "chrome");
+        // windows is case-insensitive about this, and the casing we see is whatever the vendor used
+        assert_eq! (display_exe_name ("Chrome.EXE"), "Chrome");
+        assert_eq! (display_exe_name ("chrome.Exe"), "chrome");
+        // only a real suffix .. (and never turn a name into nothing)
+        assert_eq! (display_exe_name ("exe"), "exe");
+        assert_eq! (display_exe_name ("chrome.exe.exe"), "chrome.exe");
+        assert_eq! (display_exe_name ("my.exe.txt"), "my.exe.txt");
+        assert_eq! (display_exe_name (".exe"), ".exe");
+        assert_eq! (display_exe_name (""), "");
+        // a multi-byte name must not be sliced mid-character
+        assert_eq! (display_exe_name ("café.exe"), "café");
+        assert_eq! (display_exe_name ("café"), "café");
+    }
+}

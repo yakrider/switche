@@ -181,8 +181,9 @@ fn dispatch_menu_action (id:&str, ss: &'static SwitcheState) {
         MENU_OPEN_LOG   => ss.conf.trigger_log_file_open(),
         MENU_EDIT_CONF  => ss.conf.trigger_config_file_edit(),
         MENU_RESET_CONF => {
-            ss.conf.trigger_config_file_reset();
-            ss.handle_request (UiRequest::Reload);
+            if ss.conf.trigger_config_file_reset() {
+                ss.handle_request (UiRequest::Reload);
+            }
         }
 
         MENU_RELOAD   => ss.proc_menu_req__switche_reload(),

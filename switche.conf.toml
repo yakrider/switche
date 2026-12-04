@@ -8,6 +8,9 @@
 # Upon startup, if the conf file is not present in the location selected as above, a default conf file will be created in that location
 # Configurations modified at run time (e.g. window size/position etc) will be written back to this file
 # Most changes to this file (unless specified in the config) will be picked up by the application upon reload or restart
+#
+# Note that if this config is ever reset (from the tray menu, or because it could not be parsed upon startup), the existing
+# file is first copied to "switche.conf.toml.bkp" in the same location, so any user customizations are not lost
 
 
 # Enable auto-hide of switche window upon losing focus .. default is true
@@ -19,7 +22,7 @@ auto_hide_enabled = true
 group_mode_enabled = true
 
 # Number of z-order top windows to display in recents-list when grouped mode is enabled .. default is 9, minimum is 2
-number_of_top_recents_in_grouped_mode = 9
+number_of_top_recents_in_grouped_mode = 6
 
 # Number of z-order last windows to display in recents-list when grouped mode is enabled .. default is 0
 number_of_last_recents_in_grouped_mode = 4
@@ -33,7 +36,6 @@ alt_tab_enabled = true
 # Enable invocation of switche upon mouse wheel scroll while holding right mouse button down .. default is true
 # Note that this will install a lower-level mouse hook to intercept right-mouse button/wheel events
 mouse_right_btn_scroll_enabled = true
-
 
 
 # Start switche window in the same size and location as it was when last closed .. default is true
@@ -50,10 +52,10 @@ window_dimensions.location = { x = 0, y = 0 }
 window_dimensions.size = { width = 0, height = 0 }
 
 
-# Width of the exe-name column in the windows list, in pixels .. default is 150, minimum is 50, maximum is 600
+# Width of the exe-name column in the windows list, in pixels .. default is 120, minimum is 50, maximum is 600
 # (the exe names are right-aligned against the app-icon column, so a wider value pads them out on their left)
 # Note: Updates to this config are picked up upon reloading or restarting the application
-exe_column_width = 130
+exe_column_width = 120
 
 
 # Enable logging for debugging or reporting errors .. default is false
@@ -213,3 +215,115 @@ third_last_window_direct_switch_hotkeys = ["Alt+Shift+F1"]
 #[[icon_override]]
 #exe = "SystemSettings.exe"
 #path = "D:\\icons\\settings-dark.png"
+
+
+# Status-bar shown at the bottom of the switche window .. set to false to hide it
+# (the bar is minute-granular .. there are no seconds anywhere, so it is only ever refreshed lightly)
+status_bar_enabled = true
+
+# Overall bar sizing : "small", "medium" or "large" .. default is "medium"
+status_bar_size = "medium"
+
+# Cells are listed in display order, and are rendered left-to-right .. a cell of kind "separator"
+# .. is just punctuation placed wherever it appears in the list (default text is "|")
+# 'kind' is one of : "date", "time", "text", "separator", "pipe", "cpu", "commit", "mem"
+# Optional fields per cell :
+#   format : a named preset (see below) .. default depends on the kind
+#   color  : "#rrggbb" or "#rrggbbaa" .. color changes are picked up on reload (F5) without a restart
+#   label  : shown in a dimmer tone as "label: value" .. mostly for world/local clock prefixes
+#   align  : "left" (default) or "right" .. right-aligned cells are pushed over to the right edge
+#   tip    : hover text, drawn just above the bar .. (pipe cells can also supply one per push)
+#   text   : the punctuation for 'separator' cells, or the content of 'text' cells
+#   tz     : an iana timezone name on a 'time' cell, making it a world clock (default label is the
+#            zone's city name) .. unknown zones are skipped with a logged warning
+#   key    : the value name a 'pipe' cell renders, e.g. "dusky.gamma" .. pushers write to the
+#            \\.\pipe\switche_status_pipe with {"cells": {"dusky.gamma": "Night"}}, or with
+#            {"cells": {"krusty.bs_date": {"text": "08/19", "tip": "Saturday, Mangsir 19, 2083"}}}
+#            when the cell should also carry a tooltip
+#   stale_after : optional seconds, for 'pipe' cells .. the value dims once it is older than this
+#            (omit it, or set 0, for values that are only pushed on change and never go stale)
+#   bin    : optional seconds, for 'cpu' cells .. the averaging window (default 15, max 60) .. the
+#            figure is a sliding mean over that window, and it never shows a realtime value
+#
+# date formats :  "weekday_short"  Fri, Feb 14          (default)
+#                 "weekday_long"   Friday, February 14
+#                 "day_month"      14 Feb
+#                 "iso"            2026-02-14
+# time formats :  "ampm_short"     11:02p               (default)
+#                 "ampm"           11:02pm
+#                 "h24"            23:02
+# metric formats (for 'commit' and 'mem' only) :
+#                 "gb"             46G                  (default .. nearest gigabyte)
+#                 "percent"        57%
+#            (cpu needs no format .. it is always a percentage, and always busy time: the fraction
+#            of cpu cycles that ran something, which is what system informer / process explorer
+#            show. task manager reports a different, frequency-scaled number that reads
+#            considerably higher on a boosting machine, so the two are not comparable)
+
+[[status_cell]]
+kind   = "date"
+color  = "#9be89b"
+
+[[status_cell]]
+kind   = "time"
+color  = "#e0d180"
+
+# a separator cell is just punctuation in the list .. (text defaults to "|", color to a dim grey)
+#[[status_cell]]
+#kind = "separator"
+
+# world clocks .. 'tz' is an iana zone name, and the zone's own daylight-saving rules are followed
+# (the label defaults to the zone's city name, so it is only needed to shorten/simplify it)
+#[[status_cell]]
+#kind  = "time"
+#tz    = "America/New_York"
+#label = "NYC"
+#color = "#7fd4e8"
+
+#[[status_cell]]
+#kind  = "time"
+#tz    = "America/Chicago"
+#label = "Dallas"
+#color = "#7fd4e8"
+
+#[[status_cell]]
+#kind  = "time"
+#tz    = "America/Los_Angeles"
+#label = "SFC"
+#color = "#7fd4e8"
+
+#[[status_cell]]
+#kind   = "text"
+#text   = "some static label"
+#color  = "#7fd4e8"
+
+# a pipe cell renders whatever value its pusher last sent under that key ..
+# (dusky pushes its active gamma profile, e.g. {"cells": {"dusky.gamma": "Night"}})
+#[[status_cell]]
+#kind  = "pipe"
+#key   = "dusky.gamma"
+#label = "Dusky"
+#color = "#c79bff"
+
+# native machine metrics .. these are read in-process (no pusher involved), once a second, and
+# they cost a couple of microseconds, so they are safe to leave on
+#
+# 'cpu' is task manager's figure, averaged over a sliding window (default 15s, 'bin' to change) ..
+# .. hover shows the window's peak
+#[[status_cell]]
+#kind  = "cpu"
+#label = "◔ "
+#color = "#c9c9c9"
+
+# 'mem' and 'commit' are gauges, and render as nearest gigabytes by default .. hover shows the
+# .. exact figures, and 'format = "percent"' switches the cell itself to a percentage
+#[[status_cell]]
+#kind  = "mem"
+#label = "▤ "
+#color = "#b8d8a8"
+
+#[[status_cell]]
+#kind  = "commit"
+#label = "▦ "
+#color = "#b8d8a8"
+

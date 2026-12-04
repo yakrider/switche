@@ -16,5 +16,8 @@ pub mod krusty_proc;
 pub mod config;
 pub mod deferred;
 pub mod autostart;
+pub mod status_bar;
+pub mod status_pipe;
+pub mod metrics;
 
 #[cfg(test)] mod test;

@@ -105,6 +105,7 @@ pub enum UiEvent {
     Model (ModelView),
     Configs (ConfigsView),
     RefreshAutostartFlags,
+    Status,
     Redraw,
     Quit,
 }
@@ -155,6 +156,11 @@ pub fn request_autostart_flags_refresh () {
 /// asks the ui to repaint (e.g. after a win32-side move/resize)
 pub fn request_ui_redraw () {
     push_ui_event (UiEvent::Redraw);
+}
+
+/// asks the ui to re-resolve the status bar (a pusher updated one or more pipe-values)
+pub fn request_status_refresh () {
+    push_ui_event (UiEvent::Status);
 }
 
 
@@ -237,6 +243,7 @@ impl SwitcheState {
             };
             // lets do some init for the new instance
             krusty_proc::start_pipe_processor();
+            crate::status_pipe::start_pipe_processor();
             ss.win_dats_m.setup_win_event_hooks();
             //ss.i_proc.begin_input_processing(&ss);
             // ^^ instead, we do this everytime on reload (which the view requests on first load too)
@@ -384,9 +391,15 @@ impl SwitcheState {
     fn self_window_activate (&'static self) {
         self.is_dismissed.clear();
         let self_hwnd = self.get_self_hwnd();
-        spawn ( move || {
-            win_apis::window_activate (self_hwnd);
-        } );
+        spawn ( move || { unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let _ = ShowWindowAsync (self_hwnd.HWND(), SW_SHOW);
+            crate::input_proc::send_dummy_key_release();
+            // ^^ windows only reliably lets us bring ourselves to fgnd when this is done to give the hwnd some input
+            if !SetForegroundWindow (self_hwnd.HWND()) .as_bool() {
+                tracing::warn! ("Failure setting self window to foreground !!");
+            }
+        } } );
     }
 
     fn self_window_hide (&'static self) {
@@ -511,7 +524,7 @@ impl SwitcheState {
             UiRequest::OpenLog      => { spawn ( move || self.conf.trigger_log_file_open() ); },
             UiRequest::EditConfig   => { spawn ( move || self.conf.trigger_config_file_edit() ); },
 
-            UiRequest::ResetConfig  => { self.conf.trigger_config_file_reset(); self.handle_req__data_load() },
+            UiRequest::ResetConfig  => { if self.conf.trigger_config_file_reset() { self.handle_req__data_load() } },
         }
     }
 
@@ -640,7 +653,7 @@ impl SwitcheState {
                 hwnd          : rle.hwnd,
                 y             : rle.y,
                 win_text      : wde.win_text.clone(),
-                exe_name      : wde.exe_path_name.as_ref() .map (|p| p.name.clone()),
+                exe_name      : wde.exe_path_name.as_ref() .map (|p| Arc::from (display_exe_name (&p.name))),
                 icon          : self.icons_m.get_cached_icon_image (wde),
                 is_elevated   : wde.is_elevated,
             })

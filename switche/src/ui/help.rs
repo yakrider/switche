@@ -80,7 +80,7 @@ impl SwitcheApp {
 
         items.push ((HelpItemKind::Section, "General Hotkeys".into()));
         for s in [
-            "In the menu dropdown: Ctrl+R: Refresh, F5: Reload, Ctrl+G: Group Mode, Restart, Alt+F4: Quit",
+            "In the menu dropdown: Ctrl+R: Refresh, F5: Reload, Ctrl+G: Group Mode, Alt+F4: Quit",
             "Note that Refresh re-queries the windows list, and updates icons.",
             "Reload will additionally reload the UI, reset kbd/mouse hooks, and reload configs.",
             "Enter, Space, Mouse-Click : Activate the window currently selected in switche list",
@@ -169,14 +169,16 @@ impl SwitcheApp {
 
     pub(super) fn render_help_panel (&mut self, window:&Window, cx:&mut Context<Self>) -> AnyElement {
         let top = ROOT_PAD + RIBBON_H;
-        let panel_h = (f32::from (window.bounds().size.height) - top - 12.0).max(0.0);
+        let panel_h = (f32::from (window.bounds().size.height) - top - 12.0 - self.status_height()).max(0.0);
         let panel_max_w = (f32::from (window.bounds().size.width) - 12.0).max(320.0);
         let panel_w = self.help_panel_width (window, panel_max_w);
 
         let mut content = div().id (SharedString::from ("help-scroll")).size_full()
             .overflow_y_scroll().scrollbar_width(px(4.))
             .track_scroll (&self.help_scroll)
-            .p(px(8.)).pr(px(10.)).flex().flex_col().gap(px(4.))
+            // note: gpui reserves the scrollbar's width inside the content box, so the right padding
+            // .. is 4 short of the left one .. (10 either side once the scrollbar's 4px is counted in)
+            .px(px(10.)).py(px(8.)).pr(px(6.)).flex().flex_col().gap(px(4.))
             .text_size(px(12.)).text_color(rgb(C_TOOLTIP));
 
         for (kind, text) in self.help_items() {
